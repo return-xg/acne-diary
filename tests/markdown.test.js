@@ -1,7 +1,25 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {toMarkdown} from '../src/markdown.js';
+import {validDensityFields,visibleCountTypes} from '../src/record-fields.js';
+import {series,summary,today} from '../src/stats.js';
 const record=(date)=>({id:date,date,time:'20:00',updatedAt:'2026-11-02T12:00:00Z',counts:[{current:5,fresh:null},{current:0,fresh:0}],skin:[null,1],locations:[],marks:[null,0,null,1],scar:'',answers:{},usage:[],note:''});
+test('密度零级与历史颗数在导出、趋势和恢复中保持区分',()=>{
+  const observation=record(today());
+  observation.counts.push({current:null,fresh:null},{current:3,fresh:2},{current:null,fresh:null,density:0,change:'比上次减少'});
+  observation.locations.push({region:'鼻头',type:4,density:4,note:''});
+  assert.equal(validDensityFields(JSON.parse(JSON.stringify(observation))),true);
+  assert.deepEqual(visibleCountTypes(observation.counts),[0,1,3,4]);
+  assert.equal(series([observation],7,'density',3).at(-1).value,null);
+  assert.equal(series([observation],7,'density',4).at(-1).value,0);
+  assert.equal(summary([observation],7).fresh,0);
+  const md=toMarkdown({profile:'',records:[observation],products:[],photos:[]});
+  assert.match(md,/闭口粉刺 \| 3（历史颗数） \| 2（历史颗数） \| 未评估/);
+  assert.match(md,/黑头 \| — \| — \| 0\/4 · 无 \| 比上次减少/);
+  assert.match(md,/鼻头 \| 黑头 \| 密度 4\/4 · 密集\/成片/);
+  observation.counts[4].density=5;
+  assert.equal(validDensityFields(observation),false);
+});
 test('Markdown保留0与未知、存量新增且不改变原数组顺序',()=>{const records=[record('2026-11-02'),record('2026-11-01')];const md=toMarkdown({profile:'油性',records,products:[],photos:[]});assert.ok(md.indexOf('### 2026-11-01')<md.indexOf('### 2026-11-02'));assert.equal(records[0].date,'2026-11-02');assert.match(md,/红肿痘 \| 5 \| 未评估/);assert.match(md,/脓包痘 \| 0 \| 0/)});
 test('用户文本转义、已删除产品回退且不泄露照片路径或内容',()=>{const r=record('2026-11-02');r.note='a|b\n#标题<script>';r.skipped=true;r.usage=[{productId:'removed',period:'晚上',dose:'',region:'',reaction:''}];const md=toMarkdown({profile:'',records:[r],products:[],photos:[{id:'photo',date:r.date,file:'secret.jpg',base64:'sensitive',category:'正面',note:'照片备注',createdAt:'2026-11-02'}]});assert.match(md,/a&#124;b<br>\\#标题&lt;script&gt;/);assert.match(md,/已删除产品/);assert.match(md,/标记为未记录/);assert.match(md,/照片备注/);assert.ok(!md.includes('secret.jpg'));assert.ok(!md.includes('sensitive'))});
 test('空数据仍可生成明确的Markdown报告',()=>{assert.match(toMarkdown({profile:'',records:[],products:[],photos:[]}),/暂无每日记录/)});

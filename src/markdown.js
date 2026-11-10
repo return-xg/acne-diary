@@ -1,4 +1,4 @@
-import {types, symptoms} from './stats.js';
+import {types, symptoms, isDensityType, formatDensity} from './stats.js';
 
 // Escape user text so Markdown table cells cannot become extra rows or columns.
 const cell = value => value === null || value === undefined || value === ''
@@ -25,8 +25,13 @@ export function toMarkdown({profile, records, products, photos}) {
   if (!ordered.length) out.push('暂无每日记录。');
   for (const r of ordered) {
     out.push(`### ${r.date}`, `观察时间：${cell(r.time)}；状态：${r.skipped?'标记为未记录（以下保留内容不参与趋势统计）':'已记录'}；最后修改：${cell(r.updatedAt)}`,
-      '#### 痘痘数量', table(['类型','当前存量（颗）','当日新增（颗）'],types.map((t,i)=>[t,r.counts[i]?.current,r.counts[i]?.fresh])),
-      '#### 部位观察', r.locations.length ? table(['部位','类型','数量（颗）','备注'],r.locations.map(l=>[l.region,types[l.type]??'其他',l.count,l.note])) : '暂无部位观察。',
+      '#### 痘痘记录', table(['类型','当前存量（颗）','当日新增（颗）','当前密度（0～4）','比上次变化'],types.map((t,i)=>{
+        const observation=r.counts[i];
+        const legacy=isDensityType(i);
+        const count=value=>legacy?(value==null?'—':`${value}（历史颗数）`):value;
+        return [t,count(observation?.current),count(observation?.fresh),legacy?formatDensity(observation?.density):'—',legacy?observation?.change:'—'];
+      })),
+      '#### 部位观察', r.locations.length ? table(['部位','类型','观察值','备注'],r.locations.map(l=>[l.region,types[l.type]??'其他',l.density!=null?`密度 ${formatDensity(l.density)}`:`${l.count} 颗`,l.note])) : '暂无部位观察。',
       '#### 皮肤症状', table(['症状','程度（1～5）'],symptoms.map((t,i)=>[t,r.skin[i]])),
       '#### 痘印与痘坑', table(['项目','记录'],[['红色痘印数量',r.marks[0]],['黑色痘印数量',r.marks[1]],['红色痘印严重程度（1无～5明显）',r.marks[2]],['黑色痘印严重程度（1无～5明显）',r.marks[3]],['痘坑自评类型',r.scar]]),
       '#### 问卷（用户主观回答）', Object.keys(r.answers).length ? table(['问题','回答'],Object.entries(r.answers)) : '暂无问卷回答。',
