@@ -5,6 +5,7 @@ import Svg,{Ellipse,Path,Rect,Text as SvgText} from 'react-native-svg';
 import * as Picker from 'expo-image-picker';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as FS from 'expo-file-system/legacy';
+import {File} from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import * as Documents from 'expo-document-picker';
 import * as D from './src/db';
@@ -163,7 +164,17 @@ function Diary(){
  useEffect(()=>{if(tab!=='我的'||myScreen!=='products')return;const sub=BackHandler.addEventListener('hardwareBackPress',()=>{setMyScreen('home');return true;});return()=>sub.remove();},[tab,myScreen]);
  async function save(){if(!/^\d{4}-\d{2}-\d{2}$/.test(record.date)||!Number.isFinite(Date.parse(record.date))||new Date(record.date+'T12:00:00').toISOString().slice(0,10)!==record.date||record.date>today())throw Error('请输入有效日期 YYYY-MM-DD，不能记录未来日期');if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(record.time))throw Error('时间格式为 HH:mm');const existing=records.find(r=>r.date===record.date);if(existing&&existing.id!==record.id)throw Error('当天已有记录，请从历史列表打开修改');await D.saveEditedRecord({...record,updatedAt:new Date().toISOString()},savedDate);setSavedDate(record.date);setBaseline(JSON.stringify(record));}
  async function pick(camera=false){await save();if(camera){const permission=await Picker.requestCameraPermissionsAsync();if(!permission.granted)throw Error('需要相机权限才能拍照');}const result=camera?await Picker.launchCameraAsync({quality:1,allowsEditing:false}):await Picker.launchImageLibraryAsync({mediaTypes:['images'],allowsMultipleSelection:true,quality:1,allowsEditing:false});if(result.canceled)return;for(const a of result.assets){const id=D.uid(),ext=a.uri.split('.').pop()?.split('?')[0]||'jpg',file=id+'.'+ext;await FS.copyAsync({from:a.uri,to:D.photoDir()+file});try{await D.addPhoto({id,date:record.date,file,category,note:'',createdAt:new Date().toISOString()})}catch(e){await FS.deleteAsync(D.photoDir()+file,{idempotent:true});throw e}}setNotice('原图已保存到应用私有目录');}
- async function exportData(csv=false){const data={version:1,profile,records,products,photos:await Promise.all(photos.map(async p=>({...p,base64:await FS.readAsStringAsync(D.photoDir()+p.file,{encoding:FS.EncodingType.Base64})})))};const content=csv?'date,type,current,new,density,density_change\n'+records.flatMap(r=>r.counts.map((c,i)=>`${r.date},${types[i]},${c.current??''},${c.fresh??''},${c.density??''},${c.change??''}`)).join('\n'):JSON.stringify(data);const file=FS.cacheDirectory+'acne-diary-'+Date.now()+(csv?'.csv':'.json');await FS.writeAsStringAsync(file,(csv?'\uFEFF':'')+content);if(!await Sharing.isAvailableAsync())throw Error('此设备不支持系统分享');await Sharing.shareAsync(file,{mimeType:csv?'text/csv':'application/json'});}
+ async function base64File(file:string){const photo=new File(file);if(!photo.exists||photo.size<=0)throw Error('照片文件缺失，请先检查照片列表');const handle=photo.open();try{let content='';while(handle.offset!==null&&handle.offset<photo.size){const bytes=handle.readBytes(Math.min(393216,photo.size-handle.offset));content+=btoa(Array.from(bytes,v=>String.fromCharCode(v)).join(''));}return content}finally{handle.close()}}
+ async function exportData(csv=false){
+  if(csv){const content='date,type,current,new,density,density_change\n'+records.flatMap(r=>r.counts.map((c,i)=>`${r.date},${types[i]},${c.current??''},${c.fresh??''},${c.density??''},${c.change??''}`)).join('\n');const file=FS.cacheDirectory+'acne-diary-'+Date.now()+'.csv';await FS.writeAsStringAsync(file,'\uFEFF'+content);if(!await Sharing.isAvailableAsync())throw Error('此设备不支持系统分享');await Sharing.shareAsync(file,{mimeType:'text/csv'});return;}
+  const file=new File(FS.cacheDirectory+'acne-diary-'+Date.now()+'.json');file.create({overwrite:true});const writer=file.writableStream().getWriter();const encoder=new TextEncoder();const write=(content:string)=>writer.write(encoder.encode(content));
+  try{await write('{"version":1,"profile":'+JSON.stringify(profile)+',"records":'+JSON.stringify(records)+',"products":'+JSON.stringify(products)+',"photos":[');
+   for(let i=0;i<photos.length;i++){if(i)await write(',');await write(JSON.stringify({...photos[i]}).slice(0,-1)+',"base64":"'+await base64File(D.photoDir()+photos[i].file)+'"}');}
+   await write(']}');await writer.close();
+  }catch(e){try{await writer.abort()}catch{}try{file.delete()}catch{}throw e;}
+  if(!await Sharing.isAvailableAsync())throw Error('此设备不支持系统分享');
+  await Sharing.shareAsync(file.uri,{mimeType:'application/json'});
+ }
  async function exportMarkdown(){
   if(!await Sharing.isAvailableAsync())throw Error('此设备不支持系统分享');
   const [savedRecords,savedProducts,savedPhotos,savedProfile]=await Promise.all([D.all<D.RecordData>('daily'),D.all<D.Product>('products'),D.all<D.Photo>('photos'),D.setting('profile')]);
